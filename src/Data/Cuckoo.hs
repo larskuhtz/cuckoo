@@ -109,6 +109,9 @@ module Data.Cuckoo
 -- * Debugging Utils
 , showFilter
 , itemHashes
+
+-- * Testing Utils
+, splitCuckooFilter
 ) where
 
 import Control.Applicative
@@ -332,6 +335,24 @@ newCuckooFilter salt n = do
         | not (64 <= n) = error "Seriously? Are you kidding me? If you need to represent such a tiny set, you'll have to pick another data structure for that"
         | otherwise = return ()
 
+-- | Creates two new 'CuckooFilter's with identical data as the original, and with the RNG state split.
+--
+-- This function is not thread-safe. The original CuckooFilter must not be written concurrently during the split operation.
+--
+-- /IMPORTANT/ For testing purposes only - not all random lib choices support RNG state splitting.
+--
+splitCuckooFilter
+    :: PrimMonad m
+    => CuckooFilter (PrimState m) b f a
+    -> m (CuckooFilter (PrimState m) b f a, CuckooFilter (PrimState m) b f a)
+splitCuckooFilter (CuckooFilter bc s rng d) = do
+    len <- getSizeofMutableByteArray d
+    d0 <- cloneMutableByteArray d 0 len
+    d1 <- cloneMutableByteArray d 0 len
+    (g0, g1) <- genSplit rng
+    return $! (CuckooFilter bc s g0 d0, CuckooFilter bc s g1 d1)
+
+
 -- -------------------------------------------------------------------------- --
 -- Insert
 
@@ -355,6 +376,11 @@ newCuckooFilter salt n = do
 -- after an asynchronous exception has been thrown during the computation of this
 -- function. If this function is used in the presence of asynchronous exceptions
 -- it should be apprioriately masked.
+--
+-- Note: if the potentially inserted elements have many repetitions, and you
+-- don't intend to delete items, rather just use the filter as a set, then it is
+-- advised to perform a 'member' check before insert. Otherwise repeated items
+-- will take up slots and cause high load or even premature insertion failure.
 --
 -- >>> f <- newCuckooFilter @4 @10 @Int 0 1000
 -- >>> insert f 0
@@ -401,6 +427,7 @@ insert f a = do
         setFingerprint f b i k
         return k'
     {-# INLINE swapFingerprint #-}
+{-# INLINABLE insert #-}
 
 -- -------------------------------------------------------------------------- --
 -- Member Test
@@ -492,6 +519,7 @@ delete f a = do
         Nothing -> checkBucket f b2 fp >>= \case
             Just i -> True <$ setFingerprint f b2 i null
             Nothing -> return False
+{-# INLINABLE delete #-}
 
 -- -------------------------------------------------------------------------- --
 -- Internal
